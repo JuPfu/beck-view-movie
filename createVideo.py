@@ -2,7 +2,6 @@ import logging
 import os
 import pathlib
 import subprocess
-import sys
 import threading
 from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor
@@ -11,11 +10,10 @@ from typing import List
 
 import cv2
 import numpy as np
+from getSortedFilenames import get_sorted_image_files
 from numpy import ndarray
 from tqdm import tqdm
-
-from getSortedFilenames import get_sorted_image_files
-from tqdm_logger import TqdmLogger
+from tqdm.contrib.logging import logging_redirect_tqdm
 
 
 class GenerateVideo:
@@ -77,6 +75,11 @@ class GenerateVideo:
 
         self.gui = args.gui
 
+    def _initialize_logging(self) -> None:
+        logging.basicConfig(level=logging.INFO,
+                            format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+        self.logger = logging.getLogger(__name__)
+
     def _apply_tone_mapper_preset(self) -> None:
         self.drago_bias = 2.2
         self.reinhard_gamma = 1.0
@@ -120,13 +123,6 @@ class GenerateVideo:
         elif self.tone_mapper_preset == "neutral":
             self.tone_mapper = "drago"
             self.drago_bias = 2.0
-
-    def _initialize_logging(self) -> None:
-        logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
-        self.logger = logging.getLogger(__name__)
-        if self.gui:
-            handler = logging.StreamHandler(sys.stdout)
-            self.logger.addHandler(handler)
 
     def _initialize_resolution(self) -> None:
         self.image_list: List[str] = get_sorted_image_files(self.bracketing, str(self.path))
@@ -361,25 +357,22 @@ class GenerateVideo:
             return list(executor.map(process, preloaded_images))
 
     def assemble_video(self) -> None:
-        if self.gui:
-            progress_bar = tqdm(range(0, len(self.image_list), self.batch_size), unit_scale=self.batch_size,
-                                desc="Generation progress", unit="frames", file=TqdmLogger(self.logger), mininterval=5)
-        else:
-            progress_bar = tqdm(range(0, len(self.image_list), self.batch_size), unit_scale=self.batch_size,
-                                desc="Generation progress", unit="frames")
+        progress_bar = tqdm(range(0, len(self.image_list), self.batch_size),
+                            unit_scale=self.batch_size,
+                            desc="Generation progress", unit="frames")
 
-        for start in progress_bar:
-            end: int = start + self.batch_size
-            batch = self.image_list[start:end]
+        with logging_redirect_tqdm():
+            for start in progress_bar:
+                end: int = start + self.batch_size
+                batch = self.image_list[start:end]
 
-            processed_images = self.process_batch(batch)
+                processed_images = self.process_batch(batch)
 
-            for img in processed_images:
-                self.ffmpeg.stdin.write(img.tobytes())
-                del img
+                for img in processed_images:
+                    self.ffmpeg.stdin.write(img.tobytes())
+                    del img
 
         self.ffmpeg.stdin.close()
         # self.ffmpeg.wait()
 
-        # Log completion
         self.logger.info(f"Video {str(self.opath / self.name)}.{self.output_format} assembled successfully.")
